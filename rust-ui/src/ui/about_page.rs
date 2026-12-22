@@ -711,7 +711,7 @@ impl PulseMarkApp {
                                                             .text_size(px(9.5))
                                                             .font_medium()
                                                             .text_color(primary)
-                                                            .child("MIT"),
+                                                            .child("GPL-3.0"),
                                                     ),
                                             )
                                             .child(

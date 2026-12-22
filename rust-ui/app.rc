@@ -19,7 +19,7 @@ BEGIN
             VALUE "FileDescription", "PulseMark - Hybrid Document to Markdown Converter"
             VALUE "FileVersion", "0.1.0"
             VALUE "InternalName", "PulseMark"
-            VALUE "LegalCopyright", "Copyright (C) 2026 PulseMark contributors (MIT)"
+            VALUE "LegalCopyright", "Copyright (C) 2026 NoxiousKoala1 (GPL-3.0-only)"
             VALUE "OriginalFilename", "PulseMark.exe"
             VALUE "ProductName", "PulseMark"
             VALUE "ProductVersion", "0.1.0"

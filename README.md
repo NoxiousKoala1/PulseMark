@@ -62,7 +62,7 @@ cargo build --release --no-default-features
 
 ## 🧾 许可与说明
 
-- 本项目基于 **MIT License** 开源，由 [NoxiousKoala1](https://github.com/NoxiousKoala1) 独立发起与维护。
+- 本项目基于 **GPL-3.0 License** 开源，由 [NoxiousKoala1](https://github.com/NoxiousKoala1) 独立发起与维护。
 - **[AGY-markitdown](https://github.com/NoxiousKoala1/AGY-markitdown)**：本人项目，PulseMark 延续其文档转 Markdown 工作流。
 - **[PulseUART](https://github.com/LiuLiu-QAQ/PulseUART)**：本人参与的协作项目（整体外观与 UI 由本人设计），PulseMark 复用了该套 UI 视觉体系与 Windows 静态 CRT 构建发布规范。
 - **[microsoft/markitdown](https://github.com/microsoft/markitdown)**：上游开源项目，作为可选外部 CLI 兜底引擎使用。

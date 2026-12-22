@@ -2,7 +2,7 @@
 name = "pulsemark"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 description = "Hybrid Rust + MarkItDown document-to-Markdown desktop app (GPUI Kit) and CLI."
 repository = "https://github.com/NoxiousKoala1/PulseMark"
 readme = "../README.md"
