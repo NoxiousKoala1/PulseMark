@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EDF2F8"/>
+    </linearGradient>
+  </defs>
+  <!-- Squircle container matching PulseUART -->
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="url(#bg)" stroke="#D4DEEA" stroke-width="2.5"/>
+  <!-- Classic Markdown badge outline -->
+  <rect x="44" y="54" width="168" height="106" rx="18" fill="none" stroke="#0C1829" stroke-width="13"/>
+  <!-- Bold Markdown M -->
+  <path d="M68 134 V82 H85 L101 108 L117 82 H134 V134 H118 V105 L101 129 L84 105 V134 Z" fill="#0C1829"/>
+  <!-- Cobalt Markdown down arrow -->
+  <path d="M158 82 H174 V108 H189 L166 135 L143 108 H158 Z" fill="#0067C0"/>
+  <!-- PulseUART-style square-wave pulse trace -->
+  <path d="M52 192 H86 V176 H112 V204 H142 V176 H168 V192 H198" fill="none" stroke="#0C1829" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Solid blue start dot -->
+  <circle cx="44" cy="192" r="13" fill="#0067C0"/>
+  <!-- Hollow end ring -->
+  <circle cx="208" cy="192" r="10.5" fill="#FFFFFF" stroke="#0C1829" stroke-width="8"/>
+</svg>

@@ -1,0 +1,12 @@
+# Build outputs
+/rust-ui/target/
+/dist/*.exe
+/dist/*.txt
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
