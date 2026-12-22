@@ -1,7 +1,7 @@
 # PulseMark
 
 > **混合模式文档转 Markdown 桌面应用 + CLI（Rust + GPUI Kit）**  
-> 延续本人项目 [AGY-markitdown](https://github.com/NoxiousKoala1/AGY-markitdown) 的文档转换工作流，底层可选调用上游 [microsoft/markitdown](https://github.com/microsoft/markitdown) CLI 兜底；外观与 UI 体系复用本人参与协作并负责整体视觉设计的 [PulseUART](https://github.com/LiuLiu-QAQ/PulseUART)（打包与发布规范同源）。
+> 延续本人项目 [AGY-markitdown](https://github.com/NoxiousKoala1/AGY-markitdown) 的文档转换工作流，底层可选调用上游 [microsoft/markitdown](https://github.com/microsoft/markitdown) CLI 兜底；界面体系参考并复用本人参与协作（负责部分外观/UI 及绝大部分动效）的 [PulseUART](https://github.com/LiuLiu-QAQ/PulseUART)（打包与发布规范同源）。
 
 ## ✨ 核心特性
 
@@ -64,5 +64,5 @@ cargo build --release --no-default-features
 
 - 本项目基于 **GPL-3.0 License** 开源，由 [NoxiousKoala1](https://github.com/NoxiousKoala1) 独立发起与维护。
 - **[AGY-markitdown](https://github.com/NoxiousKoala1/AGY-markitdown)**：本人项目，PulseMark 延续其文档转 Markdown 工作流。
-- **[PulseUART](https://github.com/LiuLiu-QAQ/PulseUART)**：本人参与的协作项目（整体外观与 UI 由本人设计），PulseMark 复用了该套 UI 视觉体系与 Windows 静态 CRT 构建发布规范。
+- **[PulseUART](https://github.com/LiuLiu-QAQ/PulseUART)**：本人参与的协作项目（本人负责部分外观与 UI 以及绝大部分动效），PulseMark 复用了该套 UI/动效设计体系与 Windows 静态 CRT 构建发布规范。
 - **[microsoft/markitdown](https://github.com/microsoft/markitdown)**：上游开源项目，作为可选外部 CLI 兜底引擎使用。
