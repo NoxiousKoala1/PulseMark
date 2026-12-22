@@ -33,7 +33,7 @@ pub(crate) fn field(
         .child(control)
 }
 
-/// Applies the PulseUART-inspired light/dark brand palette to GPUI Kit's active theme.
+/// Applies NoxiousKoala1's light/dark brand palette (shared with PulseUART) to GPUI Kit's active theme.
 pub(crate) fn apply_brand_theme(cx: &mut App) {
     let dark = cx.theme().mode.is_dark();
     let (primary, hover, active, canvas, surface, title_bar, border) = if dark {

@@ -797,7 +797,7 @@ impl PulseMarkApp {
                                     .text_xs()
                                     .text_color(muted)
                                     .child(
-                                        "工作流致敬 AGY-markitdown 与 microsoft/markitdown；桌面布局与 Windows 静态 CRT 打包规范参考自 PulseUART。所有图标与名片资源均已内嵌于单个原生 EXE。",
+                                        "延续本人项目 AGY-markitdown 的转换工作流（可选调用上游 microsoft/markitdown CLI 兜底）；外观与 UI 体系复用本人参与并负责整体视觉设计的 PulseUART。所有图标与名片资源均已内嵌于单个原生 EXE。",
                                     ),
                             )
                             .child(

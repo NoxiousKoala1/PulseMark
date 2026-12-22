@@ -1,17 +1,17 @@
 # PulseMark
 
 > **混合模式文档转 Markdown 桌面应用 + CLI（Rust + GPUI Kit）**  
-> 架构与打包规范参考 [PulseUART](https://github.com/LiuLiu-QAQ/PulseUART)，文档转换工作流致敬 [AGY-markitdown](https://github.com/NoxiousKoala1/AGY-markitdown) 与 [microsoft/markitdown](https://github.com/microsoft/markitdown)。
+> 延续本人项目 [AGY-markitdown](https://github.com/NoxiousKoala1/AGY-markitdown) 的文档转换工作流，底层可选调用上游 [microsoft/markitdown](https://github.com/microsoft/markitdown) CLI 兜底；外观与 UI 体系复用本人参与协作并负责整体视觉设计的 [PulseUART](https://github.com/LiuLiu-QAQ/PulseUART)（打包与发布规范同源）。
 
 ## ✨ 核心特性
 
 - **双模式单文件**：
-  - **无参数启动** → 原生桌面 GUI（基于 `gpui-kit`，深色 / 浅色双主题，单文件转换、批量目录转换、历史记录、设置页）；
+  - **无参数启动** → 原生桌面 GUI（基于 `gpui-kit`，深色 / 浅色双主题、文档转换、批量转换、历史记录、关于页与设置页；异步原生文件/目录对话框、侧栏拖拽调宽、快捷键 `Ctrl+O` / `Ctrl+Enter` / `Ctrl+S` 与窗口位置记忆）；
   - **带参数启动** → 高速 CLI（Windows Release 下自动 `AttachConsole` 挂载父终端输出）。
 - **混合转换引擎**：
   - **内置纯 Rust 引擎（默认零依赖，毫秒级）**：支持 `.html`/`.htm`（可选过滤 `<nav>`/`<footer>`/`<aside>`）、`.docx`（避免生成空表头行）、`.xlsx`/`.xls`/`.ods`（检测未缓存公式并提示而非静默输出 `NaN`）、`.pptx`（幻灯片标记、表格、演讲者备注）、`.epub`、`.pdf`（文本提取 + 扫描件识别）、`.csv`/`.tsv`、`.json`（扁平对象数组自动转表）、`.xml`/RSS/Atom、`.zip`（带安全限制的递归解析）、以及 HTTP/HTTPS 网页与文档。
   - **可选外部 `markitdown` CLI 兜底**：在 `auto`（默认）模式下，遇到扫描版 PDF、图片 OCR、音视频转写、`.msg`、YouTube 字幕或未知格式时，自动回退到本机安装的 `markitdown` CLI。
-- **PulseUART 同款 Windows 打包**：
+- **Windows 静态单文件打包**：
   - `+crt-static` 静态链接 CRT，无需额外安装 VC++ 运行库；
   - `app.rc` + `app.ico` 内嵌图标与版本信息；
   - `rust-ui/build.ps1` 一键产出 `dist/PulseMark.exe` 与 `SHA256SUMS.txt`；
@@ -59,3 +59,10 @@ cd rust-ui
 cargo test --no-default-features
 cargo build --release --no-default-features
 ```
+
+## 🧾 许可与说明
+
+- 本项目基于 **MIT License** 开源，由 [NoxiousKoala1](https://github.com/NoxiousKoala1) 独立发起与维护。
+- **[AGY-markitdown](https://github.com/NoxiousKoala1/AGY-markitdown)**：本人项目，PulseMark 延续其文档转 Markdown 工作流。
+- **[PulseUART](https://github.com/LiuLiu-QAQ/PulseUART)**：本人参与的协作项目（整体外观与 UI 由本人设计），PulseMark 复用了该套 UI 视觉体系与 Windows 静态 CRT 构建发布规范。
+- **[microsoft/markitdown](https://github.com/microsoft/markitdown)**：上游开源项目，作为可选外部 CLI 兜底引擎使用。
