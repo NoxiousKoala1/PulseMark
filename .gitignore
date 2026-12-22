@@ -1,7 +1,6 @@
 # Build outputs
 /rust-ui/target/
-/dist/*.exe
-/dist/*.txt
+/dist/
 
 # OS & editor files
 .DS_Store

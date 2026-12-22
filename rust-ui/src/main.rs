@@ -7,6 +7,8 @@ use std::process;
 extern crate gpui_kit as gpui;
 
 #[cfg(feature = "gui")]
+mod author_cards;
+#[cfg(feature = "gui")]
 mod ui;
 
 use pulsemark::cli;
@@ -76,15 +78,17 @@ mod gui_app {
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::mpsc::{self, Receiver, Sender};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use chrono::Local;
+    use gpui_kit::base::animation::{EffectTransition, ease_out_cubic};
     use gpui_kit::component::{
         ActiveTheme, Theme, ThemeMode, TitleBar,
         input::{InputEvent, InputState, TextareaState},
         select::{SelectEvent, SelectState},
         v_flex,
     };
+    use gpui_kit::prelude::FluentBuilder as _;
     use gpui_kit::*;
     use smol::Timer;
 
@@ -93,9 +97,17 @@ mod gui_app {
         spawn_single_convert,
     };
     use pulsemark::model::{
-        AppSettings, ConvertOutput, EngineMode, HistoryEntry, default_output_path_for,
+        AppSettings, ConvertOutput, EngineMode, HistoryEntry, SIDEBAR_W_MAX, SIDEBAR_W_MIN,
+        default_output_path_for,
     };
 
+    use crate::author_cards::{
+        ABOUT_CARD_COLLAPSE_SECS, ABOUT_CARD_EXPAND_SECS, ABOUT_CARD_WRITE_COLLAPSE_SECS,
+        ABOUT_CARD_WRITE_DELAY_SECS, ABOUT_CARD_WRITE_EXPAND_SECS, AVATAR_KOALA_JPG, AuroraBlob,
+        AuthorCardAssets, KOALA_CARD_DARK_SVG, KOALA_CARD_LIGHT_SVG, ease_in_out_cubic,
+        interpolate_card_expand, make_aurora_blob_svg, make_scrolling_wave_svg,
+        strip_svg_aurora_layer,
+    };
     use crate::ui::{apply_brand_theme, make_select};
 
     const APP_ICON_PNG: &[u8] = include_bytes!("../assets/pulsemark-icon.png");
@@ -107,11 +119,12 @@ mod gui_app {
         Convert = 0,
         Batch = 1,
         History = 2,
-        Settings = 3,
+        About = 3,
+        Settings = 4,
     }
 
     impl Page {
-        pub(crate) const ALL: [Page; 3] = [Page::Convert, Page::Batch, Page::History];
+        pub(crate) const ALL: [Page; 4] = [Page::Convert, Page::Batch, Page::History, Page::About];
 
         pub(crate) fn index(self) -> usize {
             self as usize
@@ -122,6 +135,7 @@ mod gui_app {
                 Page::Convert => "文档转换",
                 Page::Batch => "批量转换",
                 Page::History => "历史记录",
+                Page::About => "关于",
                 Page::Settings => "设置",
             }
         }
@@ -142,6 +156,7 @@ mod gui_app {
         pub(crate) app_icon: Arc<Image>,
         pub(crate) page: Page,
         pub(crate) previous_page: Page,
+        pub(crate) page_epoch: u64,
         pub(crate) status: String,
         pub(crate) last_error: Option<String>,
 
@@ -160,6 +175,9 @@ mod gui_app {
         pub(crate) converting: bool,
         pub(crate) last_output: Option<ConvertOutput>,
         pending_output_sync: Option<String>,
+        pending_source_sync: Option<String>,
+        pending_batch_dir_sync: Option<String>,
+        pending_export_dir_sync: Option<String>,
 
         // Batch state
         pub(crate) batch_dir_input: Entity<InputState>,
@@ -174,6 +192,31 @@ mod gui_app {
         // Settings inputs
         pub(crate) cli_path_input: Entity<InputState>,
         pub(crate) export_dir_input: Entity<InputState>,
+
+        // About page animated solo author card
+        pub(crate) avatar_koala: Arc<Image>,
+        pub(crate) card_assets: Option<AuthorCardAssets>,
+        pub(crate) card_assets_requested_dark: Option<bool>,
+        pub(crate) about_anim_start: Instant,
+        pub(crate) about_intro_started: Option<Instant>,
+        pub(crate) about_card_hovered: bool,
+        pub(crate) about_card_expand: f32,
+        pub(crate) about_card_from: f32,
+        pub(crate) about_card_target: f32,
+        pub(crate) about_card_anim_start: Instant,
+        pub(crate) about_card_duration: f32,
+        pub(crate) about_card_write: f32,
+        pub(crate) about_card_write_from: f32,
+        pub(crate) about_card_write_target: f32,
+        pub(crate) about_anim_loop_active: bool,
+
+        // Interactive chrome state
+        pub(crate) focus_handle: FocusHandle,
+        pub(crate) sidebar_resizing: bool,
+        pub(crate) sidebar_resize_hovered: bool,
+        pub(crate) sidebar_resize_start_x: f32,
+        pub(crate) sidebar_resize_start_w: f32,
+        last_bounds_saved: Instant,
     }
 
     impl PulseMarkApp {
@@ -249,6 +292,12 @@ mod gui_app {
                     let _ = this.settings.save();
                 }
             }));
+            subs.push(cx.subscribe(&export_dir_input, |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Blur | InputEvent::Change) {
+                    this.settings.export_dir = input.read(cx).value().to_string();
+                    let _ = this.settings.save();
+                }
+            }));
 
             // Kick off background probe for external markitdown CLI
             spawn_probe_external(settings.external_cli_path.clone(), events_tx.clone());
@@ -271,6 +320,7 @@ mod gui_app {
             .detach();
 
             let app_icon = Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON_PNG.to_vec()));
+            let focus_handle = cx.focus_handle();
 
             Self {
                 settings,
@@ -278,6 +328,7 @@ mod gui_app {
                 app_icon,
                 page: Page::Convert,
                 previous_page: Page::Convert,
+                page_epoch: 0,
                 status: "就绪。请选择文件或输入 URL 开始转换。".into(),
                 last_error: None,
                 events_tx,
@@ -290,6 +341,9 @@ mod gui_app {
                 converting: false,
                 last_output: None,
                 pending_output_sync: None,
+                pending_source_sync: None,
+                pending_batch_dir_sync: None,
+                pending_export_dir_sync: None,
                 batch_dir_input,
                 batch_ext_input,
                 batch_running: false,
@@ -300,15 +354,330 @@ mod gui_app {
                 batch_results: Vec::new(),
                 cli_path_input,
                 export_dir_input,
+                avatar_koala: Arc::new(Image::from_bytes(
+                    ImageFormat::Jpeg,
+                    AVATAR_KOALA_JPG.to_vec(),
+                )),
+                card_assets: None,
+                card_assets_requested_dark: None,
+                about_anim_start: Instant::now(),
+                about_intro_started: None,
+                about_card_hovered: false,
+                about_card_expand: 0.0,
+                about_card_from: 0.0,
+                about_card_target: 0.0,
+                about_card_anim_start: Instant::now(),
+                about_card_duration: ABOUT_CARD_EXPAND_SECS,
+                about_card_write: 0.0,
+                about_card_write_from: 0.0,
+                about_card_write_target: 0.0,
+                about_anim_loop_active: false,
+                focus_handle,
+                sidebar_resizing: false,
+                sidebar_resize_hovered: false,
+                sidebar_resize_start_x: 0.0,
+                sidebar_resize_start_w: 330.0,
+                last_bounds_saved: Instant::now(),
+            }
+        }
+
+        pub(crate) fn set_about_card_target(&mut self, target: f32, now: Instant) {
+            if (self.about_card_target - target).abs() < 0.001 {
+                return;
+            }
+            let cur = self.about_card_expand;
+            let base_secs = if target > cur {
+                ABOUT_CARD_EXPAND_SECS
+            } else {
+                ABOUT_CARD_COLLAPSE_SECS
+            };
+            let dist = (target - cur).abs().max(0.35);
+            self.about_card_from = cur;
+            self.about_card_target = target;
+            self.about_card_write_from = self.about_card_write;
+            self.about_card_write_target = target;
+            self.about_card_anim_start = now;
+            self.about_card_duration = base_secs * dist;
+        }
+
+        pub(crate) fn ensure_about_anim_loop(&mut self, cx: &mut Context<Self>) {
+            if self.about_anim_loop_active {
+                return;
+            }
+            self.about_anim_loop_active = true;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let next_delay = match this.update(cx, |this, cx| {
+                        let now = Instant::now();
+                        if this.page != Page::About || this.settings.reduced_motion {
+                            this.about_card_hovered = false;
+                            this.about_card_expand = 0.0;
+                            this.about_card_from = 0.0;
+                            this.about_card_target = 0.0;
+                            this.about_card_write = 0.0;
+                            this.about_card_write_from = 0.0;
+                            this.about_card_write_target = 0.0;
+                            this.about_anim_loop_active = false;
+                            return None;
+                        }
+
+                        let intro_active = this.about_intro_started.is_some_and(|t| {
+                            now.saturating_duration_since(t) < Duration::from_millis(2600)
+                        });
+                        let desired = if intro_active || this.about_card_hovered {
+                            1.0
+                        } else {
+                            0.0
+                        };
+                        this.set_about_card_target(desired, now);
+
+                        let mut transitioning = false;
+                        let cur = this.about_card_expand;
+                        let target = this.about_card_target;
+                        let elapsed = now
+                            .saturating_duration_since(this.about_card_anim_start)
+                            .as_secs_f32();
+                        if (target - cur).abs() > 0.0005 {
+                            let dur = this.about_card_duration.max(0.05);
+                            let u = (elapsed / dur).clamp(0.0, 1.0);
+                            let next = interpolate_card_expand(this.about_card_from, target, u);
+                            this.about_card_expand =
+                                if (target - next).abs() <= 0.0008 || u >= 1.0 {
+                                    target
+                                } else {
+                                    next
+                                };
+                            if (target - this.about_card_expand).abs() > 0.0005 {
+                                transitioning = true;
+                            }
+                        }
+
+                        let w_cur = this.about_card_write;
+                        let w_target = this.about_card_write_target;
+                        if (w_target - w_cur).abs() > 0.0005 {
+                            let w_from = this.about_card_write_from;
+                            let (w_delay, w_dur) = if w_target > w_from {
+                                (ABOUT_CARD_WRITE_DELAY_SECS, ABOUT_CARD_WRITE_EXPAND_SECS)
+                            } else {
+                                (0.0, ABOUT_CARD_WRITE_COLLAPSE_SECS)
+                            };
+                            let u_w = ((elapsed - w_delay) / w_dur.max(0.05)).clamp(0.0, 1.0);
+                            let eased_w = ease_in_out_cubic(u_w);
+                            let w_next = w_from + (w_target - w_from) * eased_w;
+                            this.about_card_write =
+                                if (w_target - w_next).abs() <= 0.0008 || u_w >= 1.0 {
+                                    w_target
+                                } else {
+                                    w_next
+                                };
+                            if (w_target - this.about_card_write).abs() > 0.0005 {
+                                transitioning = true;
+                            }
+                        }
+
+                        let expanded = this.about_card_expand > 0.002;
+                        let aurora_live = this.card_assets.is_some() && expanded;
+                        if transitioning || aurora_live || intro_active {
+                            cx.notify();
+                        }
+
+                        if transitioning {
+                            Some(Duration::from_millis(16))
+                        } else if aurora_live || intro_active {
+                            Some(Duration::from_millis(66))
+                        } else {
+                            this.about_anim_loop_active = false;
+                            None
+                        }
+                    }) {
+                        Ok(delay) => delay,
+                        Err(_) => break,
+                    };
+                    let Some(delay) = next_delay else {
+                        break;
+                    };
+                    Timer::after(delay).await;
+                }
+            })
+            .detach();
+        }
+
+        pub(crate) fn ensure_about_card_assets(&mut self, dark: bool, cx: &mut Context<Self>) {
+            if self.card_assets.as_ref().is_some_and(|a| a.dark == dark)
+                || self.card_assets_requested_dark == Some(dark)
+            {
+                return;
+            }
+            self.card_assets_requested_dark = Some(dark);
+            let svg_renderer = cx.svg_renderer();
+            cx.spawn(async move |this, cx| {
+                let rendered = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let render_overlay = |raw: &[u8]| -> Option<Arc<RenderImage>> {
+                            let stripped = strip_svg_aurora_layer(raw)?;
+                            svg_renderer.render_single_frame(&stripped, 0.5).ok()
+                        };
+                        let build_blob = |color: &str,
+                                          stops: [(&str, &str); 4],
+                                          cx: f32,
+                                          cy: f32,
+                                          r: f32,
+                                          dx: f32,
+                                          dx_period: f32,
+                                          dy: f32,
+                                          dy_period: f32,
+                                          scale_delta: f32,
+                                          scale_period: f32|
+                         -> Option<AuroraBlob> {
+                            let bytes = make_aurora_blob_svg(color, stops);
+                            let image = svg_renderer.render_single_frame(&bytes, 0.25).ok()?;
+                            Some(AuroraBlob {
+                                image,
+                                cx,
+                                cy,
+                                r,
+                                dx,
+                                dx_period,
+                                dy,
+                                dy_period,
+                                scale_delta,
+                                scale_period,
+                            })
+                        };
+                        let render_wave =
+                            |color: &str, opacity: &str, sw: &str, by: f32, amp: f32, ph: f32| {
+                                let bytes = make_scrolling_wave_svg(color, opacity, sw, by, amp, ph);
+                                svg_renderer.render_single_frame(&bytes, 0.5).ok()
+                            };
+                        let (nk_overlay, nk_blobs, nk_waves) = if dark {
+                            (
+                                render_overlay(KOALA_CARD_DARK_SVG)?,
+                                vec![
+                                    build_blob("#3b82f6", [("0", "0.78"), (".38", "0.54"), (".72", "0.19"), ("1", "0")], 140., 110., 185., 260., 5.2, -46., 4.2, 0.22, 6.0)?,
+                                    build_blob("#7c3aed", [("0", "0.68"), (".38", "0.46"), (".72", "0.16"), ("1", "0")], 580., 68., 195., -250., 5.8, 56., 4.7, 0.20, 6.6)?,
+                                    build_blob("#14b8a6", [("0", "0.60"), (".38", "0.42"), (".72", "0.15"), ("1", "0")], 380., 176., 170., 220., 6.1, -68., 5.0, 0.22, 6.2)?,
+                                    build_blob("#38bdf8", [("0", "0.56"), (".38", "0.38"), (".72", "0.13"), ("1", "0")], 520., 20., 155., -220., 4.8, 62., 4.4, 0.24, 5.5)?,
+                                ],
+                                [
+                                    render_wave("#60a5fa", "0.44", "2.2", 156., 14., 0.0)?,
+                                    render_wave("#a78bfa", "0.32", "1.6", 168., 10., 1.8)?,
+                                    render_wave("#22d3ee", "0.24", "1.4", 146., 12., 3.4)?,
+                                ],
+                            )
+                        } else {
+                            (
+                                render_overlay(KOALA_CARD_LIGHT_SVG)?,
+                                vec![
+                                    build_blob("#4f8ef7", [("0", "0.66"), (".38", "0.46"), (".72", "0.16"), ("1", "0")], 140., 110., 185., 260., 5.2, -46., 4.2, 0.22, 6.0)?,
+                                    build_blob("#8b5cf6", [("0", "0.54"), (".38", "0.38"), (".72", "0.14"), ("1", "0")], 580., 68., 195., -250., 5.8, 56., 4.7, 0.20, 6.6)?,
+                                    build_blob("#2dd4bf", [("0", "0.52"), (".38", "0.36"), (".72", "0.13"), ("1", "0")], 380., 176., 170., 220., 6.1, -68., 5.0, 0.22, 6.2)?,
+                                    build_blob("#38bdf8", [("0", "0.48"), (".38", "0.34"), (".72", "0.12"), ("1", "0")], 520., 20., 155., -220., 4.8, 62., 4.4, 0.24, 5.5)?,
+                                ],
+                                [
+                                    render_wave("#0067c0", "0.30", "2.2", 156., 14., 0.0)?,
+                                    render_wave("#6366f1", "0.22", "1.6", 168., 10., 1.8)?,
+                                    render_wave("#06b6d4", "0.20", "1.4", 146., 12., 3.4)?,
+                                ],
+                            )
+                        };
+                        Some(AuthorCardAssets {
+                            dark,
+                            nk_overlay,
+                            nk_blobs,
+                            nk_waves,
+                        })
+                    })
+                    .await;
+                if let Some(assets) = rendered {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.page == Page::About && this.settings.dark_theme == dark {
+                            this.card_assets = Some(assets);
+                            this.ensure_about_anim_loop(cx);
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+
+        pub(crate) fn save_window_bounds_if_changed(&mut self, window: &Window) {
+            if self.last_bounds_saved.elapsed() < Duration::from_millis(800) {
+                return;
+            }
+            let max = window.is_maximized();
+            let b = window.bounds();
+            let (x, y, w, h) = (
+                f32::from(b.origin.x),
+                f32::from(b.origin.y),
+                f32::from(b.size.width),
+                f32::from(b.size.height),
+            );
+            let changed = self.settings.window_maximized != max
+                || self.settings.window_x.is_none_or(|v| (v - x).abs() > 2.0)
+                || self.settings.window_y.is_none_or(|v| (v - y).abs() > 2.0)
+                || self.settings.window_w.is_none_or(|v| (v - w).abs() > 2.0)
+                || self.settings.window_h.is_none_or(|v| (v - h).abs() > 2.0);
+            if changed && w >= 960.0 && h >= 620.0 {
+                self.settings.window_maximized = max;
+                if !max {
+                    self.settings.window_x = Some(x);
+                    self.settings.window_y = Some(y);
+                    self.settings.window_w = Some(w);
+                    self.settings.window_h = Some(h);
+                }
+                self.last_bounds_saved = Instant::now();
+                let _ = self.settings.save();
             }
         }
 
         pub(crate) fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
-            if self.page != Page::Settings && page == Page::Settings {
-                self.previous_page = self.page;
+            if self.page != page {
+                if self.page != Page::Settings && page == Page::Settings {
+                    self.previous_page = self.page;
+                }
+                self.page = page;
+                self.page_epoch = self.page_epoch.wrapping_add(1);
+                if page == Page::About {
+                    if self.settings.reduced_motion {
+                        self.about_intro_started = Some(Instant::now());
+                        self.about_card_hovered = false;
+                        self.about_card_expand = 0.0;
+                        self.about_card_from = 0.0;
+                        self.about_card_target = 0.0;
+                        self.about_card_write = 0.0;
+                        self.about_card_write_from = 0.0;
+                        self.about_card_write_target = 0.0;
+                        self.card_assets = None;
+                        self.card_assets_requested_dark = None;
+                    } else {
+                        let now = Instant::now();
+                        if self.about_intro_started.is_none() {
+                            self.about_intro_started = Some(now);
+                            self.about_card_expand = 0.0;
+                            self.about_card_from = 0.0;
+                            self.about_card_target = 0.0;
+                            self.about_card_write = 0.0;
+                            self.about_card_write_from = 0.0;
+                            self.about_card_write_target = 0.0;
+                        }
+                        self.ensure_about_card_assets(self.settings.dark_theme, cx);
+                        self.ensure_about_anim_loop(cx);
+                    }
+                } else {
+                    self.about_card_hovered = false;
+                    self.about_card_expand = 0.0;
+                    self.about_card_from = 0.0;
+                    self.about_card_target = 0.0;
+                    self.about_card_write = 0.0;
+                    self.about_card_write_from = 0.0;
+                    self.about_card_write_target = 0.0;
+                    self.card_assets = None;
+                    self.card_assets_requested_dark = None;
+                }
+                cx.notify();
             }
-            self.page = page;
-            cx.notify();
         }
 
         pub(crate) fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -324,52 +693,107 @@ mod gui_app {
             );
             apply_brand_theme(cx);
             let _ = self.settings.save();
+            if self.page == Page::About {
+                self.card_assets = None;
+                self.card_assets_requested_dark = None;
+                if !self.settings.reduced_motion {
+                    self.ensure_about_card_assets(self.settings.dark_theme, cx);
+                    self.ensure_about_anim_loop(cx);
+                }
+            }
             cx.notify();
         }
 
-        pub(crate) fn pick_single_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter(
-                    "支持的文档",
-                    &[
-                        "pdf", "docx", "xlsx", "xls", "ods", "pptx", "epub", "html", "htm", "csv",
-                        "tsv", "json", "xml", "zip", "txt", "md", "msg", "png", "jpg", "jpeg",
-                        "mp3", "wav",
-                    ],
-                )
-                .pick_file()
-            {
-                let text = path.to_string_lossy().to_string();
-                self.source_input.update(cx, |s, cx| {
-                    s.set_value(text.clone(), window, cx);
+        pub(crate) fn pick_single_file(&mut self, cx: &mut Context<Self>) {
+            let rx = cx.prompt_for_paths(PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("选择文件".into()),
+            });
+            cx.spawn(async move |this, cx| {
+                let Ok(result) = rx.await else {
+                    return;
+                };
+                let _ = this.update(cx, |app, cx| match result {
+                    Ok(Some(paths)) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            let text = path.to_string_lossy().to_string();
+                            app.pending_source_sync = Some(text.clone());
+                            app.status = format!("已选择文件：{text}");
+                            cx.notify();
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        app.last_error = Some(format!("打开文件选择器失败：{e}"));
+                        cx.notify();
+                    }
                 });
-                self.status = format!("已选择文件：{text}");
-                cx.notify();
-            }
+            })
+            .detach();
         }
 
-        pub(crate) fn pick_batch_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-            if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                let text = path.to_string_lossy().to_string();
-                self.batch_dir_input.update(cx, |s, cx| {
-                    s.set_value(text.clone(), window, cx);
+        pub(crate) fn pick_batch_folder(&mut self, cx: &mut Context<Self>) {
+            let rx = cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("选择目录".into()),
+            });
+            cx.spawn(async move |this, cx| {
+                let Ok(result) = rx.await else {
+                    return;
+                };
+                let _ = this.update(cx, |app, cx| match result {
+                    Ok(Some(paths)) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            let text = path.to_string_lossy().to_string();
+                            app.pending_batch_dir_sync = Some(text.clone());
+                            app.status = format!("已选择批量目录：{text}");
+                            cx.notify();
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        app.last_error = Some(format!("打开文件夹选择器失败：{e}"));
+                        cx.notify();
+                    }
                 });
-                self.status = format!("已选择批量目录：{text}");
-                cx.notify();
-            }
+            })
+            .detach();
         }
 
-        pub(crate) fn pick_export_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-            if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                let text = path.to_string_lossy().to_string();
-                self.settings.export_dir = text.clone();
-                self.export_dir_input.update(cx, |s, cx| {
-                    s.set_value(text.clone(), window, cx);
+        pub(crate) fn pick_export_folder(&mut self, cx: &mut Context<Self>) {
+            let rx = cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("选择目录".into()),
+            });
+            cx.spawn(async move |this, cx| {
+                let Ok(result) = rx.await else {
+                    return;
+                };
+                let _ = this.update(cx, |app, cx| match result {
+                    Ok(Some(paths)) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            let text = path.to_string_lossy().to_string();
+                            app.settings.export_dir = text.clone();
+                            app.pending_export_dir_sync = Some(text.clone());
+                            let _ = app.settings.save();
+                            app.status = format!("已设置导出目录：{text}");
+                            cx.notify();
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        app.last_error = Some(format!("打开导出目录选择器失败：{e}"));
+                        cx.notify();
+                    }
                 });
-                let _ = self.settings.save();
-                self.status = format!("已设置导出目录：{text}");
-                cx.notify();
-            }
+            })
+            .detach();
         }
 
         pub(crate) fn start_single_convert(&mut self, cx: &mut Context<Self>) {
@@ -468,21 +892,54 @@ mod gui_app {
                 })
                 .unwrap_or_else(|| "output.md".to_string());
 
-            if let Some(target) = rfd::FileDialog::new()
-                .set_file_name(&suggested)
-                .add_filter("Markdown", &["md"])
-                .save_file()
-            {
-                match fs::write(&target, text) {
-                    Ok(()) => {
-                        self.status = format!("已保存到：{}", target.display());
+            let initial_dir = self
+                .last_output
+                .as_ref()
+                .filter(|o| !pulsemark::converter::is_url(&o.source))
+                .and_then(|o| PathBuf::from(&o.source).parent().map(|p| p.to_path_buf()))
+                .filter(|p| p.is_dir())
+                .or_else(|| {
+                    let configured = self.settings.export_dir.trim();
+                    if configured.is_empty() {
+                        None
+                    } else {
+                        Some(PathBuf::from(configured))
                     }
+                    .filter(|p| p.is_dir())
+                })
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+
+            let rx = cx.prompt_for_new_path(&initial_dir, Some(&suggested));
+            cx.spawn(async move |this, cx| {
+                let Ok(result) = rx.await else {
+                    return;
+                };
+                let _ = this.update(cx, |app, cx| match result {
+                    Ok(Some(target)) => {
+                        let target = if target.extension().is_none() {
+                            target.with_extension("md")
+                        } else {
+                            target
+                        };
+                        match fs::write(&target, text) {
+                            Ok(()) => {
+                                app.status = format!("已保存到：{}", target.display());
+                            }
+                            Err(e) => {
+                                app.last_error = Some(format!("保存失败：{e}"));
+                            }
+                        }
+                        cx.notify();
+                    }
+                    Ok(None) => {}
                     Err(e) => {
-                        self.last_error = Some(format!("保存失败：{e}"));
+                        app.last_error = Some(format!("打开保存对话框失败：{e}"));
+                        cx.notify();
                     }
-                }
-                cx.notify();
-            }
+                });
+            })
+            .detach();
         }
 
         pub(crate) fn save_cli_path_and_probe(&mut self, cx: &mut Context<Self>) {
@@ -613,21 +1070,108 @@ mod gui_app {
 
     impl Render for PulseMarkApp {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            if let Some(src) = self.pending_source_sync.take() {
+                self.source_input.update(cx, |state, cx| {
+                    state.set_value(src, window, cx);
+                });
+            }
+            if let Some(dir) = self.pending_batch_dir_sync.take() {
+                self.batch_dir_input.update(cx, |state, cx| {
+                    state.set_value(dir, window, cx);
+                });
+            }
+            if let Some(dir) = self.pending_export_dir_sync.take() {
+                self.export_dir_input.update(cx, |state, cx| {
+                    state.set_value(dir, window, cx);
+                });
+            }
             if let Some(md) = self.pending_output_sync.take() {
                 self.output_editor.update(cx, |state, cx| {
                     state.set_value(md, window, cx);
                 });
             }
 
-            let content = match self.page {
+            self.save_window_bounds_if_changed(window);
+
+            let page = match self.page {
                 Page::Convert => self.render_convert_page(cx).into_any_element(),
                 Page::Batch => self.render_batch_page(cx).into_any_element(),
                 Page::History => self.render_history_page(cx).into_any_element(),
+                Page::About => self.render_about_page(window, cx).into_any_element(),
                 Page::Settings => self.render_settings_page(window, cx).into_any_element(),
+            };
+            let content: AnyElement = if self.settings.reduced_motion {
+                v_flex().size_full().min_h_0().child(page).into_any_element()
+            } else {
+                EffectTransition::new(Duration::from_millis(240))
+                    .ease(ease_out_cubic)
+                    .slide_y(px(8.), px(0.))
+                    .fade(0.0, 1.0)
+                    .apply(
+                        v_flex().size_full().min_h_0().child(page),
+                        ("page-transition", self.page_epoch),
+                    )
+                    .into_any_element()
             };
 
             v_flex()
                 .size_full()
+                .track_focus(&self.focus_handle)
+                .when(self.sidebar_resizing, |this| this.cursor_col_resize())
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                    if !this.sidebar_resizing {
+                        return;
+                    }
+                    let vp_w = f32::from(window.viewport_size().width);
+                    let max_w = (vp_w - 420.0).clamp(SIDEBAR_W_MIN, SIDEBAR_W_MAX);
+                    let delta = f32::from(event.position.x) - this.sidebar_resize_start_x;
+                    this.settings.sidebar_width =
+                        (this.sidebar_resize_start_w + delta).clamp(SIDEBAR_W_MIN, max_w);
+                    cx.notify();
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        if this.sidebar_resizing {
+                            this.sidebar_resizing = false;
+                            let _ = this.settings.save();
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        if this.sidebar_resizing {
+                            this.sidebar_resizing = false;
+                            let _ = this.settings.save();
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    let mods = event.keystroke.modifiers;
+                    if mods.control && !mods.alt {
+                        match event.keystroke.key.as_str() {
+                            "enter" => match this.page {
+                                Page::Convert if !this.converting => this.start_single_convert(cx),
+                                Page::Batch if !this.batch_running => this.start_batch_convert(cx),
+                                _ => {}
+                            },
+                            "o" | "O" => match this.page {
+                                Page::Convert => this.pick_single_file(cx),
+                                Page::Batch => this.pick_batch_folder(cx),
+                                _ => {}
+                            },
+                            "s" | "S" => {
+                                if this.page == Page::Convert {
+                                    this.save_output_markdown(cx);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }))
                 .bg(cx.theme().muted)
                 .text_color(cx.theme().foreground)
                 .child(self.render_title_bar(cx))

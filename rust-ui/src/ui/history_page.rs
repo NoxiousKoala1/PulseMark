@@ -87,7 +87,7 @@ impl PulseMarkApp {
                                 ),
                         )
                     })
-                    .children(items.into_iter().map(|entry| {
+                    .children(items.into_iter().enumerate().map(|(idx, entry)| {
                         let color = if entry.success { green } else { danger };
                         let status = if entry.success { "成功" } else { "失败" };
                         let source = entry.source.clone();
@@ -128,7 +128,7 @@ impl PulseMarkApp {
                                     ))),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("rerun-{}", entry.timestamp)))
+                                Button::new(("rerun-history", idx))
                                     .ghost()
                                     .xsmall()
                                     .label("载入")

@@ -22,9 +22,16 @@ impl PulseMarkApp {
         let muted = cx.theme().muted_foreground;
         let card_bg = cx.theme().background;
         let border = cx.theme().border;
+        let primary = cx.theme().primary;
         let green = cx.theme().green;
         let danger = cx.theme().danger;
         let sidebar_w = px(self.settings.sidebar_width);
+        let resize_active = self.sidebar_resizing;
+        let resize_color = if resize_active || self.sidebar_resize_hovered {
+            primary.opacity(0.65)
+        } else {
+            border
+        };
 
         let sidebar = v_flex()
             .w(sidebar_w)
@@ -32,8 +39,6 @@ impl PulseMarkApp {
             .h_full()
             .p_4()
             .gap_4()
-            .border_r_1()
-            .border_color(border)
             .bg(card_bg)
             .overflow_y_scrollbar()
             .child(
@@ -47,8 +52,8 @@ impl PulseMarkApp {
                             .small()
                             .icon(IconName::FolderOpen)
                             .label("选择目录")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.pick_batch_folder(window, cx);
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.pick_batch_folder(cx);
                             })),
                     ),
             )
@@ -206,10 +211,38 @@ impl PulseMarkApp {
                     })),
             );
 
+        let resize_handle = div()
+            .id("batch-sidebar-resize")
+            .w(px(5.))
+            .h_full()
+            .flex_shrink_0()
+            .cursor_col_resize()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(card_bg)
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.sidebar_resize_hovered != *hovered {
+                    this.sidebar_resize_hovered = *hovered;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.sidebar_resizing = true;
+                    this.sidebar_resize_start_x = f32::from(event.position.x);
+                    this.sidebar_resize_start_w = this.settings.sidebar_width;
+                    cx.notify();
+                }),
+            )
+            .child(div().w(if resize_active || self.sidebar_resize_hovered { px(2.) } else { px(1.) }).h_full().bg(resize_color));
+
         h_flex()
             .size_full()
             .overflow_hidden()
             .child(sidebar)
+            .child(resize_handle)
             .child(list_area)
     }
 }

@@ -1,3 +1,4 @@
+mod about_page;
 mod batch_page;
 mod chrome;
 mod convert_page;

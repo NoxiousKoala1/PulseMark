@@ -236,8 +236,8 @@ impl PulseMarkApp {
                                             Button::new("pick-export-dir")
                                                 .small()
                                                 .label("浏览…")
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.pick_export_folder(window, cx);
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.pick_export_folder(cx);
                                                 })),
                                         ),
                                 )

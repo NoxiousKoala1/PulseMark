@@ -124,7 +124,8 @@ pub(crate) fn normalize_markdown(raw: &str) -> String {
 
 /// Escape pipe characters and newlines inside a Markdown table cell.
 pub(crate) fn escape_table_cell(text: &str) -> String {
-    text.replace(['\r', '\n'], " ")
+    text.replace("\r\n", "\n")
+        .replace(['\r', '\n'], " ")
         .replace('|', "\\|")
         .trim()
         .to_string()

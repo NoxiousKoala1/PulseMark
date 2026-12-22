@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 
@@ -78,8 +78,9 @@ fn parse_rels(xml: &str) -> HashMap<String, String> {
     map
 }
 
-fn parse_docx_heading_styles(styles_xml: &str) -> HashMap<String, usize> {
-    let mut map = HashMap::new();
+fn parse_docx_styles(styles_xml: &str) -> (HashMap<String, usize>, HashSet<String>) {
+    let mut headings = HashMap::new();
+    let mut lists = HashSet::new();
     let mut reader = Reader::from_str(styles_xml);
     let mut buf = Vec::new();
     let mut current_id: Option<String> = None;
@@ -102,7 +103,9 @@ fn parse_docx_heading_styles(styles_xml: &str) -> HashMap<String, usize> {
                 {
                     let name = String::from_utf8_lossy(&val_attr.value).to_ascii_lowercase();
                     if let Some(level) = heading_level_from_style(&name) {
-                        map.insert(id.to_string(), level);
+                        headings.insert(id.to_string(), level);
+                    } else if is_list_style(&name) {
+                        lists.insert(id.to_string());
                     }
                 }
             }
@@ -116,7 +119,9 @@ fn parse_docx_heading_styles(styles_xml: &str) -> HashMap<String, usize> {
                 {
                     let name = String::from_utf8_lossy(&val_attr.value).to_ascii_lowercase();
                     if let Some(level) = heading_level_from_style(&name) {
-                        map.insert(id.to_string(), level);
+                        headings.insert(id.to_string(), level);
+                    } else if is_list_style(&name) {
+                        lists.insert(id.to_string());
                     }
                 }
             }
@@ -130,7 +135,45 @@ fn parse_docx_heading_styles(styles_xml: &str) -> HashMap<String, usize> {
         }
         buf.clear();
     }
-    map
+    (headings, lists)
+}
+
+fn is_list_style(name_lower: &str) -> bool {
+    let normalized: String = name_lower
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && *c != '-' && *c != '_')
+        .collect();
+    normalized == "listparagraph"
+        || normalized.starts_with("listbullet")
+        || normalized.starts_with("listnumber")
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn heading_level_from_style(name_lower: &str) -> Option<usize> {
@@ -158,8 +201,8 @@ pub(crate) fn docx_bytes_to_markdown(bytes: &[u8]) -> Result<BuiltinResult, Conv
     let doc_xml = read_zip_entry_string(&mut archive, "word/document.xml")
         .ok_or_else(|| ConvertError::Failed("DOCX 缺少 word/document.xml。".to_string()))?;
 
-    let heading_styles = read_zip_entry_string(&mut archive, "word/styles.xml")
-        .map(|s| parse_docx_heading_styles(&s))
+    let (heading_styles, list_styles) = read_zip_entry_string(&mut archive, "word/styles.xml")
+        .map(|s| parse_docx_styles(&s))
         .unwrap_or_default();
 
     let rels = read_zip_entry_string(&mut archive, "word/_rels/document.xml.rels")
@@ -256,10 +299,14 @@ pub(crate) fn docx_bytes_to_markdown(bytes: &[u8]) -> Result<BuiltinResult, Conv
                             .find(|a| a.key.local_name().as_ref() == b"val")
                         {
                             let val = String::from_utf8_lossy(&attr.value);
+                            let val_lower = val.to_ascii_lowercase();
                             p_heading = heading_styles
                                 .get(val.as_ref())
                                 .copied()
-                                .or_else(|| heading_level_from_style(&val.to_ascii_lowercase()));
+                                .or_else(|| heading_level_from_style(&val_lower));
+                            if list_styles.contains(val.as_ref()) || is_list_style(&val_lower) {
+                                p_is_list = true;
+                            }
                         }
                     }
                     b"numPr" if in_p => {
@@ -314,10 +361,14 @@ pub(crate) fn docx_bytes_to_markdown(bytes: &[u8]) -> Result<BuiltinResult, Conv
                             .find(|a| a.key.local_name().as_ref() == b"val")
                         {
                             let val = String::from_utf8_lossy(&attr.value);
+                            let val_lower = val.to_ascii_lowercase();
                             p_heading = heading_styles
                                 .get(val.as_ref())
                                 .copied()
-                                .or_else(|| heading_level_from_style(&val.to_ascii_lowercase()));
+                                .or_else(|| heading_level_from_style(&val_lower));
+                            if list_styles.contains(val.as_ref()) || is_list_style(&val_lower) {
+                                p_is_list = true;
+                            }
                         }
                     }
                     b"b" if in_r => {
@@ -404,14 +455,19 @@ pub(crate) fn docx_bytes_to_markdown(bytes: &[u8]) -> Result<BuiltinResult, Conv
                         current_cell_lines.clear();
                     }
                     b"tr" if table_depth == 1 => {
-                        if !current_row.is_empty() {
+                        if current_row.iter().any(|c| !c.trim().is_empty()) {
                             table_rows.push(std::mem::take(&mut current_row));
+                        } else {
+                            current_row.clear();
                         }
                     }
                     b"tbl" => {
                         if table_depth == 1 && !table_rows.is_empty() {
                             // Unlike mammoth/markitdown default, treat row 0 as the header row
                             // directly so we avoid emitting a bogus empty `|  |  |` header row.
+                            if !out.is_empty() && !out.ends_with("\n\n") {
+                                out.push('\n');
+                            }
                             out.push_str(&render_markdown_table(&table_rows));
                             out.push_str("\n\n");
                             table_rows.clear();
@@ -820,12 +876,25 @@ pub(crate) fn epub_bytes_to_markdown(
 
     for idref in spine {
         if let Some(href) = manifest.get(&idref) {
-            let full_path = if opf_dir.as_os_str().is_empty() {
-                href.clone()
-            } else {
-                resolve_zip_path(&opf_path, href)
+            let clean_href = href.split('#').next().unwrap_or(href);
+            let decoded_href = percent_decode(clean_href);
+            let resolve = |h: &str| {
+                if opf_dir.as_os_str().is_empty() {
+                    h.to_string()
+                } else {
+                    resolve_zip_path(&opf_path, h)
+                }
             };
-            if let Some(raw) = read_zip_entry_bytes(&mut archive, &full_path) {
+            let decoded_path = resolve(&decoded_href);
+            let raw_opt = read_zip_entry_bytes(&mut archive, &decoded_path).or_else(|| {
+                let fallback_path = resolve(clean_href);
+                if fallback_path != decoded_path {
+                    read_zip_entry_bytes(&mut archive, &fallback_path)
+                } else {
+                    None
+                }
+            });
+            if let Some(raw) = raw_opt {
                 let (decoded, w) = decode_text_lossy(&raw);
                 if let Some(msg) = w {
                     warnings.push(msg);
@@ -835,6 +904,8 @@ pub(crate) fn epub_bytes_to_markdown(
                     out.push_str(&md);
                     out.push_str("\n\n");
                 }
+            } else {
+                warnings.push(format!("EPUB 缺少章节文件: {decoded_path}"));
             }
         }
     }

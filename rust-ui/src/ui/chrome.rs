@@ -62,28 +62,25 @@ impl PulseMarkApp {
         div().when(self.last_error.is_some(), |this| {
             this.child(
                 h_flex()
-                    .w_full()
-                    .px_4()
+                    .mx_4()
+                    .mt_2()
+                    .px_3()
                     .py_2()
                     .gap_2()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(danger.opacity(0.4))
-                    .bg(danger.opacity(0.10))
-                    .child(Icon::new(IconName::TriangleAlert).size(px(14.)).text_color(danger))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(cx.theme().foreground)
-                            .child(err),
-                    )
+                    .items_start()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(danger.opacity(0.35))
+                    .bg(danger.opacity(0.08))
+                    .text_color(danger)
+                    .child(Icon::new(IconName::TriangleAlert).small().mt(px(2.)))
+                    .child(div().flex_1().min_w_0().text_xs().child(err))
                     .child(
                         Button::new("dismiss-error")
                             .ghost()
                             .xsmall()
-                            .label("关闭")
+                            .icon(IconName::Close)
+                            .tooltip("关闭提示")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.last_error = None;
                                 cx.notify();

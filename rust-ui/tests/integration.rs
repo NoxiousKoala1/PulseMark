@@ -358,3 +358,112 @@ fn gb18030_decoding_fallback_and_batch_helpers() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn html_list_item_paragraph_and_nested_list() {
+    let input = r#"<ul>
+      <li><p>Paragraph inside li</p></li>
+      <li></li>
+      <li>Outer<ul><li>Inner</li></ul></li>
+    </ul>"#;
+    let md = html::html_to_markdown(input, true);
+    assert!(md.contains("- Paragraph inside li"), "got:\n{md}");
+    assert!(!md.contains("-\n"), "dangling bullet found:\n{md}");
+    assert!(md.contains("- Outer\n  - Inner"), "got:\n{md}");
+}
+
+#[test]
+fn csv_crlf_cell_does_not_emit_double_space() {
+    let dir = temp_dir("csv_crlf");
+    let csv_path = dir.join("crlf.csv");
+    fs::write(&csv_path, "name,note\r\nAlice,\"line1\r\nline2 | pipe\"\r\n").unwrap();
+    let res = converter::convert(csv_path.to_str().unwrap(), &builtin_opts()).unwrap();
+    assert!(
+        res.markdown.contains(r"| Alice | line1 line2 \| pipe |"),
+        "got:\n{}",
+        res.markdown
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn docx_list_style_and_blank_table_row_filtered() {
+    let dir = temp_dir("docx_regressions");
+    let docx_path = dir.join("regressions.docx");
+    write_zip(
+        &docx_path,
+        &[
+            (
+                "word/styles.xml",
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="CustomBullet"><w:name w:val="List Bullet"/></w:style>
+</w:styles>"#,
+            ),
+            (
+                "word/document.xml",
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="ListBullet"/></w:pPr><w:r><w:t>Item A</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="CustomBullet"/></w:pPr><w:r><w:t>Item B</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tr><w:tc><w:p><w:r/></w:p></w:tc><w:tc><w:p><w:r/></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>Key</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Val</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+  </w:body>
+</w:document>"#,
+            ),
+        ],
+    );
+
+    let res = converter::convert(docx_path.to_str().unwrap(), &builtin_opts()).unwrap();
+    assert!(res.markdown.contains("- Item A"), "got:\n{}", res.markdown);
+    assert!(res.markdown.contains("- Item B"), "got:\n{}", res.markdown);
+    assert!(
+        res.markdown.contains("| Key | Val |\n| --- | --- |\n| X | 1 |"),
+        "got:\n{}",
+        res.markdown
+    );
+    assert!(!res.markdown.contains("|  |  |"), "got:\n{}", res.markdown);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn epub_decodes_percent_encoded_href_and_warns_on_missing() {
+    let dir = temp_dir("epub_encoded");
+    let epub_path = dir.join("encoded.epub");
+    write_zip(
+        &epub_path,
+        &[
+            (
+                "META-INF/container.xml",
+                br#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
+            ),
+            (
+                "OEBPS/content.opf",
+                br#"<?xml version="1.0"?><package>
+                  <manifest>
+                    <item id="ch1" href="ch%201.xhtml"/>
+                    <item id="missing" href="nope.xhtml"/>
+                  </manifest>
+                  <spine>
+                    <itemref idref="ch1"/>
+                    <itemref idref="missing"/>
+                  </spine>
+                </package>"#,
+            ),
+            ("OEBPS/ch 1.xhtml", b"<html><body><h1>Chapter One</h1></body></html>"),
+        ],
+    );
+
+    let res = converter::convert(epub_path.to_str().unwrap(), &builtin_opts()).unwrap();
+    assert!(res.markdown.contains("# Chapter One"), "got:\n{}", res.markdown);
+    assert!(
+        res.warnings.iter().any(|w| w.contains("OEBPS/nope.xhtml")),
+        "expected missing chapter warning, got: {:?}",
+        res.warnings
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

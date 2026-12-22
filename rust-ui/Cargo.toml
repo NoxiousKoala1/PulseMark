@@ -9,7 +9,7 @@ readme = "../README.md"
 
 [features]
 default = ["gui"]
-gui = ["dep:gpui-kit", "dep:smol", "dep:rfd", "dep:chrono"]
+gui = ["dep:gpui-kit", "dep:smol", "dep:chrono"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -27,7 +27,6 @@ csv = "1"
 # GUI dependencies (mirrors PulseUART architecture)
 gpui-kit = { version = "1.0", optional = true }
 smol = { version = "2", optional = true }
-rfd = { version = "0.15", default-features = false, optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"], optional = true }
 
 [target.'cfg(windows)'.build-dependencies]

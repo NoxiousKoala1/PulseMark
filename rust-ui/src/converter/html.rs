@@ -297,11 +297,22 @@ impl RenderCtx {
 
     fn render_list_item(&mut self, li: ElementRef<'_>, marker: &str) {
         let indent = "  ".repeat(self.list_depth.saturating_sub(1));
+        let mut sub = RenderCtx {
+            out: String::new(),
+            strip_nav: self.strip_nav,
+            in_pre: false,
+            list_depth: self.list_depth,
+        };
+        sub.render_children(li);
+        let content = normalize_markdown(&sub.out);
+        if content.is_empty() {
+            return;
+        }
         self.ensure_newline();
         self.out.push_str(&indent);
         self.out.push_str(marker);
-        self.render_children(li);
-        self.ensure_newline();
+        self.out.push_str(&content);
+        self.out.push('\n');
     }
 }
 
